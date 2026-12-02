@@ -1,5 +1,6 @@
 import Foundation
 import CommonCrypto
+import CryptoKit
 import React
 
 /**
@@ -151,6 +152,54 @@ class OtaUpdateModule: NSObject, RCTBridgeModule {
                 resolve(hex)
             } catch {
                 reject("HASH_ERROR", error.localizedDescription, error)
+            }
+        }
+    }
+
+    /// Verifies a downloaded release ZIP against the release signing public key
+    /// compiled into the app (Info.plist `OtaPublicKey`, base64 SPKI DER, P-256).
+    ///
+    /// The SHA-256 is computed here from the file on disk, and the platform is
+    /// this build's own, so neither can be swapped by the server response.
+    /// Signed message (must match tools/ota-cli/src/signing.ts):
+    ///   rn-ota-v1\n<label>\nios\n<channel>\n<sha256 hex>
+    ///
+    /// Resolves with the hex hash on success; rejects otherwise (fail closed).
+    @objc func verifyRelease(_ zipPath: String,
+                             label: String,
+                             channel: String,
+                             signature: String?,
+                             resolver resolve: @escaping RCTPromiseResolveBlock,
+                             rejecter reject: @escaping RCTPromiseRejectBlock) {
+        DispatchQueue.global(qos: .utility).async {
+            let keyB64 = (Bundle.main.object(forInfoDictionaryKey: "OtaPublicKey") as? String ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !keyB64.isEmpty, let keyDer = Data(base64Encoded: keyB64) else {
+                reject("SIGNATURE_ERROR", "No OTA public key configured (OtaPublicKey); refusing update", nil)
+                return
+            }
+            guard let sigB64 = signature, !sigB64.isEmpty, let sigDer = Data(base64Encoded: sigB64) else {
+                reject("SIGNATURE_ERROR", "Release is not signed; refusing update", nil)
+                return
+            }
+            guard !label.contains("\n"), !channel.contains("\n") else {
+                reject("SIGNATURE_ERROR", "Invalid label or channel", nil)
+                return
+            }
+            do {
+                let data = try Data(contentsOf: URL(fileURLWithPath: zipPath))
+                let hex = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+                let message = Data("rn-ota-v1\n\(label)\nios\n\(channel)\n\(hex)".utf8)
+
+                let publicKey = try P256.Signing.PublicKey(derRepresentation: keyDer)
+                let ecdsa = try P256.Signing.ECDSASignature(derRepresentation: sigDer)
+                guard publicKey.isValidSignature(ecdsa, for: message) else {
+                    reject("SIGNATURE_ERROR", "Release signature is invalid", nil)
+                    return
+                }
+                resolve(hex)
+            } catch {
+                reject("SIGNATURE_ERROR", error.localizedDescription, error)
             }
         }
     }

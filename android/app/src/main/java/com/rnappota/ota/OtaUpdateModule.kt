@@ -8,7 +8,10 @@ import android.util.Base64
 import android.util.Log
 import com.facebook.react.bridge.*
 import java.io.*
+import java.security.KeyFactory
 import java.security.MessageDigest
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
 import java.util.zip.ZipInputStream
 
 /**
@@ -181,6 +184,61 @@ class OtaUpdateModule(private val reactContext: ReactApplicationContext) :
             } catch (e: Exception) {
                 Log.e(TAG, "sha256File error: ${e.message}")
                 promise.reject("HASH_ERROR", e.message, e)
+            }
+        }.start()
+    }
+
+    /**
+     * Verifies a downloaded release ZIP against the release signing public key
+     * compiled into this APK (R.string.ota_public_key, base64 SPKI DER, P-256).
+     *
+     * The SHA-256 is computed here from the file on disk, and the platform is
+     * this build's own, so neither can be swapped by the server response.
+     * Signed message (must match tools/ota-cli/src/signing.ts):
+     *   rn-ota-v1\n<label>\n<platform>\n<channel>\n<sha256 hex>
+     *
+     * Resolves with the hex hash on success; rejects otherwise (fail closed).
+     */
+    @ReactMethod
+    fun verifyRelease(zipPath: String, label: String, channel: String, signatureB64: String?, promise: Promise) {
+        Thread {
+            try {
+                val keyB64 = reactContext.getString(com.rnappota.R.string.ota_public_key).trim()
+                if (keyB64.isEmpty()) {
+                    throw SecurityException("No OTA public key configured (ota_public_key); refusing update")
+                }
+                if (signatureB64.isNullOrEmpty()) {
+                    throw SecurityException("Release is not signed; refusing update")
+                }
+                if (label.contains('\n') || channel.contains('\n')) {
+                    throw SecurityException("Invalid label or channel")
+                }
+
+                val digest = MessageDigest.getInstance("SHA-256")
+                FileInputStream(zipPath).use { fis ->
+                    val buffer = ByteArray(8192)
+                    var n = fis.read(buffer)
+                    while (n != -1) {
+                        digest.update(buffer, 0, n)
+                        n = fis.read(buffer)
+                    }
+                }
+                val hex = digest.digest().joinToString("") { "%02x".format(it) }
+                val message = "rn-ota-v1\n$label\nandroid\n$channel\n$hex".toByteArray(Charsets.UTF_8)
+
+                val publicKey = KeyFactory.getInstance("EC")
+                    .generatePublic(X509EncodedKeySpec(Base64.decode(keyB64, Base64.DEFAULT)))
+                val verifier = Signature.getInstance("SHA256withECDSA")
+                verifier.initVerify(publicKey)
+                verifier.update(message)
+                if (!verifier.verify(Base64.decode(signatureB64, Base64.DEFAULT))) {
+                    throw SecurityException("Release signature is invalid")
+                }
+                Log.d(TAG, "verifyRelease — signature OK for $label")
+                promise.resolve(hex)
+            } catch (e: Exception) {
+                Log.e(TAG, "verifyRelease failed: ${e.message}")
+                promise.reject("SIGNATURE_ERROR", e.message, e)
             }
         }.start()
     }

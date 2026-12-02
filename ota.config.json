@@ -1,6 +1,5 @@
 {
   "serverUrl": "https://react-native-ota-kit.onrender.com",
-  "secret": "ota-rn-kit-secret-2026",
   "channel": "production",
   "appVersion": ">=1.0.0"
 }

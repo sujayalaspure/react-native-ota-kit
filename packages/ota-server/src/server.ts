@@ -13,7 +13,7 @@
  *
  * Environment variables (.env):
  *   PORT                    — default 3000
- *   OTA_SECRET              — secret key for CLI authentication (default: dev-secret)
+ *   OTA_SECRET              — secret key for CLI authentication (required, >= 32 chars)
  *   BASE_URL                — public base URL (default: http://localhost:PORT)
  *   DATABASE_URL            — PostgreSQL connection string (Supabase)
  *   STORAGE_BACKEND         — "supabase" | "local" (default: "local")
@@ -44,6 +44,10 @@ const storage =
 
 const app = express();
 
+// Render terminates TLS in one proxy hop; trust it so req.ip is the real client
+// (the auth rate limiter in routes/releases.ts keys on it).
+app.set('trust proxy', 1);
+
 app.use(cors());
 app.use(express.json());
 
@@ -65,7 +69,7 @@ app.listen(PORT, () => {
   console.log(`\n🚀 OTA Server running at ${BASE_URL}`);
   console.log(`   Health:  ${BASE_URL}/health`);
   console.log(`   Storage: ${process.env.STORAGE_BACKEND === 'supabase' ? 'Supabase' : 'Local'}`);
-  console.log(`   Secret:  ${process.env.OTA_SECRET ? '(set)' : 'dev-secret (set OTA_SECRET in .env)'}\n`);
+  console.log('   Secret:  (set)\n');
 });
 
 export default app;

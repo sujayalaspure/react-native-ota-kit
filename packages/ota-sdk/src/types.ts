@@ -27,6 +27,8 @@ export interface OtaRelease {
   downloadUrl: string;
   /** SHA-256 hex of the ZIP file */
   hash: string;
+  /** Base64 ECDSA P-256 signature from `ota publish`; verified natively */
+  signature: string | null;
   /** Size in bytes */
   size: number;
   mandatory: boolean;

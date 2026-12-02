@@ -11,19 +11,24 @@
  *   --platform   android | ios | both (default: both)
  *   --config     path to ota.config.json (default: ./ota.config.json)
  *   --mandatory  mark this release as mandatory
+ *
+ * Credentials come from the environment, never from ota.config.json:
+ *   OTA_SECRET            — publish secret (x-ota-secret header)
+ *   OTA_SIGNING_KEY_PATH  — release signing key (default ~/.ota/signing-key.pem)
  */
 
 import { Command } from 'commander';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import FormData from 'form-data';
 import fetch from 'node-fetch';
 import chalk from 'chalk';
 import ora from 'ora';
+import { loadSigningKey, signRelease } from '../signing';
 
 interface OtaConfig {
   serverUrl: string;
-  secret: string;
   channel: string;
   appVersion: string;
 }
@@ -59,13 +64,30 @@ export const publishCommand = new Command('publish')
     }
     const cfg: OtaConfig = JSON.parse(fs.readFileSync(absConfig, 'utf8'));
 
+    // ── Credentials ──────────────────────────────────────────────────────────
+    const secret = process.env.OTA_SECRET;
+    if (!secret) {
+      console.error(chalk.red('❌ OTA_SECRET is not set. Export it in your shell (do not put it in ota.config.json).'));
+      process.exit(1);
+    }
+    if ('secret' in (cfg as any)) {
+      console.warn(chalk.yellow('⚠️  ota.config.json contains a "secret" field — it is ignored. Remove it from the file.'));
+    }
+    let signingKey: string;
+    try {
+      signingKey = loadSigningKey();
+    } catch (err: any) {
+      console.error(chalk.red(`❌ ${err.message}`));
+      process.exit(1);
+    }
+
     console.log(chalk.bold(`\n🚀 OTA Publish — ${chalk.cyan(label)}`));
     console.log(`   Server  : ${cfg.serverUrl}`);
     console.log(`   Channel : ${cfg.channel}`);
     console.log(`   Platforms: ${platforms.join(', ')}\n`);
 
     for (const plt of platforms) {
-      await uploadPlatform({ cfg, label, platform: plt, outDir, mandatory });
+      await uploadPlatform({ cfg, secret, signingKey, label, platform: plt, outDir, mandatory });
     }
 
     console.log(chalk.green('\n✅ Publish complete.\n'));
@@ -75,12 +97,14 @@ export const publishCommand = new Command('publish')
 
 async function uploadPlatform(opts: {
   cfg: OtaConfig;
+  secret: string;
+  signingKey: string;
   label: string;
   platform: 'android' | 'ios';
   outDir: string;
   mandatory: boolean;
 }) {
-  const { cfg, label, platform, outDir, mandatory } = opts;
+  const { cfg, secret, signingKey, label, platform, outDir, mandatory } = opts;
   const absOut = path.resolve(outDir);
   const manifestPath = path.join(absOut, `${label}-${platform}.manifest.json`);
 
@@ -91,6 +115,14 @@ async function uploadPlatform(opts: {
   }
 
   const manifest: BundleManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+
+  // Sign the hash of the exact bytes we upload, not the manifest's claim.
+  const zipHash = crypto.createHash('sha256').update(fs.readFileSync(manifest.zipPath)).digest('hex');
+  if (zipHash !== manifest.hash.toLowerCase()) {
+    console.error(chalk.red(`❌ ${manifest.zipPath} does not match its manifest hash. Re-run \`ota bundle\`.`));
+    process.exit(1);
+  }
+  const signature = signRelease(signingKey, { label, platform, channel: cfg.channel, hash: zipHash });
 
   const spinner = ora(`[${platform}] Uploading ${(manifest.size / 1024).toFixed(1)} KB…`).start();
 
@@ -104,13 +136,14 @@ async function uploadPlatform(opts: {
   form.append('channel', cfg.channel);
   form.append('platform', platform);
   form.append('mandatory', String(mandatory));
-  form.append('hash', manifest.hash);
+  form.append('hash', zipHash);
+  form.append('signature', signature);
 
   try {
     const resp = await fetch(`${cfg.serverUrl}/v1/releases`, {
       method: 'POST',
       headers: {
-        'x-ota-secret': cfg.secret,
+        'x-ota-secret': secret,
         ...form.getHeaders(),
       },
       body: form,

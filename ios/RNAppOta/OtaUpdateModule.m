@@ -70,6 +70,13 @@ RCT_EXTERN_METHOD(sha256File:(NSString *)path
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(verifyRelease:(NSString *)zipPath
+                  label:(NSString *)label
+                  channel:(NSString *)channel
+                  signature:(NSString *)signature
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(unzipFile:(NSString *)zipPath
                   destDir:(NSString *)destDir
                   resolver:(RCTPromiseResolveBlock)resolve

@@ -67,14 +67,15 @@ export const queries = {
     hash: string;
     size: number;
     mandatory: number;
+    signature: string;
   }) => {
     await pool.query(
-      `INSERT INTO releases (id, label, app_version, channel, platform, bundle_path, hash, size, mandatory)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      `INSERT INTO releases (id, label, app_version, channel, platform, bundle_path, hash, size, mandatory, signature)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
       [
         params.id, params.label, params.app_version, params.channel,
         params.platform, params.bundle_path, params.hash, params.size,
-        params.mandatory === 1,
+        params.mandatory === 1, params.signature,
       ],
     );
   },

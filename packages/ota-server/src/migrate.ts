@@ -38,6 +38,9 @@ async function migrate() {
       reported_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
+    -- Release signature (base64 ECDSA P-256), verified on-device.
+    ALTER TABLE releases ADD COLUMN IF NOT EXISTS signature TEXT;
+
     CREATE INDEX IF NOT EXISTS idx_releases_channel_platform
       ON releases (channel, platform, active, created_at DESC);
 

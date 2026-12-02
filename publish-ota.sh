@@ -21,7 +21,6 @@ echo ""
 
 # ── Read defaults from ota.config.json ───────────────────────────────────────
 DEFAULT_SERVER=$(node -e "try{const c=require('$CONFIG');console.log(c.serverUrl||'')}catch(e){console.log('')}" 2>/dev/null)
-DEFAULT_SECRET=$(node -e "try{const c=require('$CONFIG');console.log(c.secret||'')}catch(e){console.log('')}" 2>/dev/null)
 DEFAULT_CHANNEL=$(node -e "try{const c=require('$CONFIG');console.log(c.channel||'production')}catch(e){console.log('production')}" 2>/dev/null)
 DEFAULT_APP_VER=$(node -e "try{const c=require('$CONFIG');console.log(c.appVersion||'>=1.0.0')}catch(e){console.log('>=1.0.0')}" 2>/dev/null)
 
@@ -85,19 +84,35 @@ prompt_select() {
 
 # ── Collect inputs ────────────────────────────────────────────────────────────
 prompt LABEL       "Version label (e.g. v1.0.11)"   ""
+
+# Validate semver format: v<major>.<minor>.<patch>[-prerelease]
+while ! [[ "$LABEL" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9._-]+)?$ ]]; do
+  echo -e "${RED}Invalid label '$LABEL'. Must follow semver: v1.2.3 or v1.2.3-patch1${NC}"
+  prompt LABEL "Version label (e.g. v1.0.11)" ""
+done
 prompt_select PLATFORM "Platform"                   "android" "android" "ios" "both"
-prompt APP_VERSION "Min app version (semver range)" "$DEFAULT_APP_VER"
 
 # Use config values directly — no prompt needed
 SERVER="$DEFAULT_SERVER"
-SECRET="$DEFAULT_SECRET"
 CHANNEL="$DEFAULT_CHANNEL"
+APP_VERSION="$DEFAULT_APP_VER"
 
 # Optional: mandatory flag
 echo -ne "${BOLD}Mandatory update?${NC} ${YELLOW}[y/N]${NC}: "
 read -r mandatory_input
 MANDATORY="false"
 [[ "$mandatory_input" =~ ^[Yy]$ ]] && MANDATORY="true"
+
+# ── Credentials (never stored in the repo) ───────────────────────────────────
+if [[ -z "${OTA_SECRET:-}" ]]; then
+  echo -e "${RED}OTA_SECRET is not set. Export it first:  export OTA_SECRET=...${NC}"
+  exit 1
+fi
+SIGNING_KEY="${OTA_SIGNING_KEY_PATH:-$HOME/.ota/signing-key.pem}"
+if [[ ! -f "$SIGNING_KEY" ]]; then
+  echo -e "${RED}Signing key not found at $SIGNING_KEY. Run: node $CLI keygen${NC}"
+  exit 1
+fi
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 echo ""
@@ -108,19 +123,20 @@ echo -e "  Channel    : ${GREEN}$CHANNEL${NC}"
 echo -e "  App version: ${GREEN}$APP_VERSION${NC}"
 echo -e "  Mandatory  : ${GREEN}$MANDATORY${NC}"
 echo -e "  Server     : ${GREEN}$SERVER${NC}"
-echo -e "  (Server/Secret/Channel loaded from ota.config.json)"
+echo -e "  (Server/Channel loaded from ota.config.json; secret from \$OTA_SECRET)"
 echo -e "${BOLD}${CYAN}────────────────────────────────────────────${NC}"
 echo ""
 echo -ne "${BOLD}Proceed? [Y/n]:${NC} "
 read -r confirm
 [[ "$confirm" =~ ^[Nn]$ ]] && echo "Aborted." && exit 0
 
-# ── Step 1: Build CLI if dist is missing ─────────────────────────────────────
-if [[ ! -d "$ROOT/tools/ota-cli/dist" ]]; then
-  echo ""
-  echo -e "${YELLOW}Building OTA CLI...${NC}"
-  (cd "$ROOT/tools/ota-cli" && npm install && npm run build)
+# ── Step 1: Build CLI (always, so dist never lags behind src) ────────────────
+echo ""
+echo -e "${YELLOW}Building OTA CLI...${NC}"
+if [[ ! -d "$ROOT/tools/ota-cli/node_modules" ]]; then
+  (cd "$ROOT/tools/ota-cli" && npm install)
 fi
+(cd "$ROOT/tools/ota-cli" && npm run build)
 
 # ── Step 2: Bundle ────────────────────────────────────────────────────────────
 echo ""
@@ -132,14 +148,13 @@ OTA_CLI_COMPILED=1 node "$CLI" bundle \
 # ── Step 3: Publish ───────────────────────────────────────────────────────────
 echo ""
 echo -e "${BOLD}${CYAN}[2/2] Publishing...${NC}"
+MANDATORY_FLAG=""
+[[ "$MANDATORY" == "true" ]] && MANDATORY_FLAG="--mandatory"
+
 OTA_CLI_COMPILED=1 node "$CLI" publish \
   --label "$LABEL" \
   --platform "$PLATFORM" \
-  --server "$SERVER" \
-  --secret "$SECRET" \
-  --channel "$CHANNEL" \
-  --app-version "$APP_VERSION" \
-  --mandatory "$MANDATORY"
+  $MANDATORY_FLAG
 
 echo ""
 echo -e "${GREEN}${BOLD}✅ Done! Release '$LABEL' published to $SERVER${NC}"

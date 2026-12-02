@@ -26,6 +26,11 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- Release signing public key (base64 SPKI DER, ECDSA P-256).
+	     Generate with `node tools/ota-cli/bin/ota.js keygen`. While empty,
+	     the app refuses every OTA update (fail closed). -->
+	<key>OtaPublicKey</key>
+	<string></string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 	  <!-- Do not change NSAllowsArbitraryLoads to true, or you will risk app rejection! -->

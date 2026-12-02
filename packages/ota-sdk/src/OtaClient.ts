@@ -130,6 +130,21 @@ export class OtaClient {
     }
     console.log(`[OTA] Hash verified OK.`);
 
+    // ── Verify signature (native, against the key compiled into the app) ───
+    // The hash above only proves the file matches what the server described.
+    // The signature proves the release came from the holder of the offline
+    // signing key, and binds it to this platform and channel.
+    const signedHash = await OtaNativeModule.verifyRelease(
+      zipPath,
+      release.label,
+      this.config.channel,
+      release.signature ?? null,
+    );
+    if (typeof signedHash !== 'string' || signedHash.toLowerCase() !== release.hash.toLowerCase()) {
+      throw new Error(`[OtaClient] signature verification failed for release ${release.label}.`);
+    }
+    console.log(`[OTA] Signature verified OK.`);
+
     // ── Extract ZIP ────────────────────────────────────────────────────────
     console.log(`[OTA] Extracting ZIP to: ${otaDir}`);
     const bundlePath = await unzipBundle(zipPath, otaDir, Platform.OS as 'android' | 'ios');

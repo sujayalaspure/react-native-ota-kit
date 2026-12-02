@@ -11,6 +11,9 @@
  *   platform     — "android" | "ios" | "both"
  *   mandatory    — "true" | "false" (default: "false")
  *   hash         — expected SHA-256 of the ZIP (server verifies)
+ *   signature    — base64 ECDSA P-256 signature from `ota publish` (required).
+ *                  Devices verify it against the public key compiled into the
+ *                  app; the server only stores and relays it.
  *
  * GET /v1/releases
  * Lists all releases (most recent first), with optional ?channel= filter.
@@ -19,22 +22,56 @@
  * Deactivates a release.
  */
 
-import { Router, Request, Response } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import multer from 'multer';
-import { createHash, randomUUID } from 'crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'crypto';
 import { queries } from '../db';
 import type { StorageBackend } from '../storage';
 
 // In-memory multer storage so we can validate before writing to disk
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 100 * 1024 * 1024 } });
 
-const OTA_SECRET = process.env.OTA_SECRET ?? 'dev-secret';
+// Fail closed: refuse to start without a real secret. A missing env var used to
+// silently fall back to the publicly known value "dev-secret".
+const OTA_SECRET = process.env.OTA_SECRET ?? '';
+if (OTA_SECRET.length < 32 || OTA_SECRET === 'change-me-in-production') {
+  throw new Error(
+    'OTA_SECRET must be set to a random value of at least 32 characters ' +
+      '(e.g. `openssl rand -hex 32`). Refusing to start.',
+  );
+}
+const OTA_SECRET_DIGEST = createHash('sha256').update(OTA_SECRET).digest();
 
-function authMiddleware(req: Request, res: Response, next: Function) {
-  const secret = req.headers['x-ota-secret'];
-  if (secret !== OTA_SECRET) {
+// Simple in-memory limiter on failed auth attempts, per client IP.
+const AUTH_WINDOW_MS = 15 * 60 * 1000;
+const AUTH_MAX_FAILURES = 10;
+const authFailures = new Map<string, { count: number; resetAt: number }>();
+
+function authMiddleware(req: Request, res: Response, next: NextFunction) {
+  const ip = req.ip ?? 'unknown';
+  const now = Date.now();
+  const entry = authFailures.get(ip);
+  if (entry && entry.resetAt <= now) authFailures.delete(ip);
+  const current = authFailures.get(ip);
+  if (current && current.count >= AUTH_MAX_FAILURES) {
+    res.setHeader('Retry-After', Math.ceil((current.resetAt - now) / 1000));
+    return res.status(429).json({ error: 'Too many failed attempts' });
+  }
+
+  const provided = req.headers['x-ota-secret'];
+  // Compare fixed-length digests so timingSafeEqual never throws on length
+  // mismatch and timing does not leak the secret's length or prefix.
+  const ok =
+    typeof provided === 'string' &&
+    timingSafeEqual(createHash('sha256').update(provided).digest(), OTA_SECRET_DIGEST);
+
+  if (!ok) {
+    const e = authFailures.get(ip) ?? { count: 0, resetAt: now + AUTH_WINDOW_MS };
+    e.count += 1;
+    authFailures.set(ip, e);
     return res.status(401).json({ error: 'Unauthorized' });
   }
+  authFailures.delete(ip);
   next();
 }
 
@@ -57,10 +94,14 @@ export function releasesRouter(storage: StorageBackend): Router {
       const file = (req as any).file;
       if (!file) return res.status(400).json({ error: 'bundle file is required' });
 
-      const { label, appVersion, channel = 'production', platform, mandatory = 'false', hash } = req.body;
+      const { label, appVersion, channel = 'production', platform, mandatory = 'false', hash, signature } = req.body;
 
       if (!label || !appVersion || !platform) {
         return res.status(400).json({ error: 'label, appVersion, platform are required' });
+      }
+
+      if (typeof signature !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(signature) || signature.length > 200) {
+        return res.status(400).json({ error: 'signature is required (publish with an up-to-date ota-cli)' });
       }
 
       const validPlatforms = ['android', 'ios', 'both'];
@@ -97,6 +138,7 @@ export function releasesRouter(storage: StorageBackend): Router {
         hash: actualHash,
         size: file.size,
         mandatory: mandatory === 'true' ? 1 : 0,
+        signature,
       });
 
       return res.status(201).json({

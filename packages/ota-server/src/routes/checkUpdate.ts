@@ -48,6 +48,7 @@ export function checkUpdateRouter(storage: StorageBackend): Router {
         label: release.label,
         downloadUrl,
         hash: release.hash,
+        signature: release.signature ?? null,
         size: release.size,
         mandatory: Boolean(release.mandatory),
         minAppVersion: release.app_version,
