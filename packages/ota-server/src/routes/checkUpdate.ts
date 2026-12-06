@@ -49,6 +49,8 @@ export function checkUpdateRouter(storage: StorageBackend): Router {
         downloadUrl,
         hash: release.hash,
         signature: release.signature ?? null,
+        // pg returns BIGINT as a string; null for releases published before rn-ota-v2.
+        sequence: release.sequence == null ? null : Number(release.sequence),
         size: release.size,
         mandatory: Boolean(release.mandatory),
         minAppVersion: release.app_version,

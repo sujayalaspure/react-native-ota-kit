@@ -17,6 +17,8 @@ import java.io.File
  *   ota_pending_bundle_path   — absolute path of a downloaded-but-not-yet-active bundle
  *   ota_previous_bundle_path  — absolute path of the bundle before the current one (rollback)
  *   ota_crash_count           — number of consecutive cold-start crashes
+ *   ota_min_sequence          — highest release sequence ever staged; releases
+ *                               at or below it are refused (anti-downgrade)
  */
 object OtaBundleManager {
 
@@ -26,6 +28,10 @@ object OtaBundleManager {
     private const val KEY_PENDING = "ota_pending_bundle_path"
     private const val KEY_PREVIOUS = "ota_previous_bundle_path"
     private const val KEY_CRASH_COUNT = "ota_crash_count"
+    private const val KEY_MIN_SEQUENCE = "ota_min_sequence"
+
+    /** Allowed release label / channel syntax (matches tools/ota-cli/src/signing.ts). */
+    val LABEL_REGEX = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
     private lateinit var prefs: SharedPreferences
 
@@ -101,6 +107,19 @@ object OtaBundleManager {
         prefs.edit().putInt(KEY_CRASH_COUNT, 0).apply()
     }
 
+    // ─── Anti-downgrade sequence floor ─────────────────────────────────────────
+
+    /** Highest release sequence this install has staged (0 if none). */
+    fun getMinSequence(): Long = prefs.getLong(KEY_MIN_SEQUENCE, 0L)
+
+    /** Raises the floor to [sequence]; never lowers it. */
+    @Synchronized
+    fun commitSequence(sequence: Long) {
+        if (sequence > getMinSequence()) {
+            prefs.edit().putLong(KEY_MIN_SEQUENCE, sequence).commit()
+        }
+    }
+
     // ─── Rollback ─────────────────────────────────────────────────────────────
 
     /**
@@ -126,6 +145,9 @@ object OtaBundleManager {
      * Returns (creating if needed) /data/data/<pkg>/files/ota/<label>/
      */
     fun getOrCreateOtaDir(filesDir: File, label: String): File {
+        // The label comes from the server response and is used before the
+        // signature is checked, so it must not be able to escape ota/.
+        require(LABEL_REGEX.matches(label)) { "Invalid release label" }
         val dir = File(filesDir, "ota/$label")
         if (!dir.exists()) dir.mkdirs()
         return dir

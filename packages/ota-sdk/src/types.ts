@@ -29,6 +29,11 @@ export interface OtaRelease {
   hash: string;
   /** Base64 ECDSA P-256 signature from `ota publish`; verified natively */
   signature: string | null;
+  /**
+   * Signed anti-downgrade sequence. The device refuses a release whose
+   * sequence is not greater than the highest one it has installed.
+   */
+  sequence: number | null;
   /** Size in bytes */
   size: number;
   mandatory: boolean;
@@ -63,7 +68,10 @@ export interface OtaConfig {
   strategy?: UpdateStrategy;
   /** Number of JS crashes before automatic rollback (default: 3) */
   crashThreshold?: number;
-  /** Extra headers to attach to every server request (e.g. auth) */
+  /**
+   * Extra headers (e.g. auth) for requests to `serverUrl`. They are only sent
+   * to serverUrl's own origin, never to a download URL on another host.
+   */
   headers?: Record<string, string>;
 }
 

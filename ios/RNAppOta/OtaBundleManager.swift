@@ -17,6 +17,7 @@ import Foundation
         static let pending  = "ota_pending_bundle_path"
         static let previous = "ota_previous_bundle_path"
         static let crashCount = "ota_crash_count"
+        static let minSequence = "ota_min_sequence"
     }
 
     // ─── Active bundle ────────────────────────────────────────────────────────
@@ -86,6 +87,21 @@ import Foundation
         defaults.set(0, forKey: Key.crashCount)
     }
 
+    // ─── Anti-downgrade sequence floor ─────────────────────────────────────────
+
+    /// Highest release sequence this install has staged (0 if none).
+    @objc public var minSequence: Int64 {
+        return (defaults.object(forKey: Key.minSequence) as? NSNumber)?.int64Value ?? 0
+    }
+
+    /// Raises the floor to `sequence`; never lowers it.
+    @objc public func commitSequence(_ sequence: Int64) {
+        objc_sync_enter(self); defer { objc_sync_exit(self) }
+        if sequence > minSequence {
+            defaults.set(NSNumber(value: sequence), forKey: Key.minSequence)
+        }
+    }
+
     // ─── Rollback ─────────────────────────────────────────────────────────────
 
     @objc public func rollback() {
@@ -101,10 +117,25 @@ import Foundation
 
     // ─── OTA files directory ──────────────────────────────────────────────────
 
-    /// Returns (creating if needed) <Documents>/ota/<label>/
+    /// Returns (creating if needed) <Application Support>/ota/<label>/
+    ///
+    /// Application Support is not user-visible (unlike Documents), and the ota/
+    /// folder is excluded from iCloud/Finder backups, so a bundle cannot be
+    /// swapped by editing and restoring a backup.
     @objc public func getOrCreateOtaDir(label: String) throws -> URL {
-        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let dir = docs.appendingPathComponent("ota/\(label)", isDirectory: true)
+        // The label comes from the server response and is used before the
+        // signature is checked, so it must not be able to escape ota/.
+        guard OtaSecurity.isValidName(label) else {
+            throw OtaSecurity.Failure("Invalid release label")
+        }
+        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                  appropriateFor: nil, create: true)
+        var otaRoot = support.appendingPathComponent("ota", isDirectory: true)
+        try FileManager.default.createDirectory(at: otaRoot, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try otaRoot.setResourceValues(values)
+        let dir = otaRoot.appendingPathComponent(label, isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

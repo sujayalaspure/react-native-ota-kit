@@ -92,15 +92,40 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        // Release key comes from ~/.gradle/gradle.properties (never the repo):
+        //   OTA_RELEASE_STORE_FILE=/abs/path/release.keystore
+        //   OTA_RELEASE_STORE_PASSWORD=...
+        //   OTA_RELEASE_KEY_ALIAS=...
+        //   OTA_RELEASE_KEY_PASSWORD=...
+        if (project.hasProperty('OTA_RELEASE_STORE_FILE')) {
+            release {
+                storeFile file(OTA_RELEASE_STORE_FILE)
+                storePassword OTA_RELEASE_STORE_PASSWORD
+                keyAlias OTA_RELEASE_KEY_ALIAS
+                keyPassword OTA_RELEASE_KEY_PASSWORD
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
+            // Metro dev server is plain HTTP.
+            manifestPlaceholders = [usesCleartextTraffic: "true"]
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            // The committed debug.keystore is public: anything signed with it
+            // can be installed over this app. Release builds therefore use the
+            // release key above; without one they are left unsigned, unless you
+            // explicitly opt in for local testing with -PallowDebugSigning=true.
+            if (project.hasProperty('OTA_RELEASE_STORE_FILE')) {
+                signingConfig signingConfigs.release
+            } else if (project.findProperty('allowDebugSigning') == 'true') {
+                logger.warn('WARNING: release build signed with the public debug keystore (local testing only).')
+                signingConfig signingConfigs.debug
+            } else {
+                signingConfig null
+            }
+            manifestPlaceholders = [usesCleartextTraffic: "false"]
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
         }

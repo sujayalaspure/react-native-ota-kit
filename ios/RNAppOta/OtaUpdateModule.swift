@@ -157,46 +157,30 @@ class OtaUpdateModule: NSObject, RCTBridgeModule {
     }
 
     /// Verifies a downloaded release ZIP against the release signing public key
-    /// compiled into the app (Info.plist `OtaPublicKey`, base64 SPKI DER, P-256).
-    ///
-    /// The SHA-256 is computed here from the file on disk, and the platform is
-    /// this build's own, so neither can be swapped by the server response.
-    /// Signed message (must match tools/ota-cli/src/signing.ts):
-    ///   rn-ota-v1\n<label>\nios\n<channel>\n<sha256 hex>
+    /// compiled into the app (Info.plist `OtaPublicKey`, base64 SPKI DER, P-256),
+    /// and refuses any release not newer than what this install has staged.
+    /// See OtaSecurity.verifyRelease for the signed message format.
     ///
     /// Resolves with the hex hash on success; rejects otherwise (fail closed).
     @objc func verifyRelease(_ zipPath: String,
                              label: String,
                              channel: String,
+                             sequence: Double,
+                             appVersionRange: String,
                              signature: String?,
                              resolver resolve: @escaping RCTPromiseResolveBlock,
                              rejecter reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.global(qos: .utility).async {
-            let keyB64 = (Bundle.main.object(forInfoDictionaryKey: "OtaPublicKey") as? String ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !keyB64.isEmpty, let keyDer = Data(base64Encoded: keyB64) else {
-                reject("SIGNATURE_ERROR", "No OTA public key configured (OtaPublicKey); refusing update", nil)
-                return
-            }
-            guard let sigB64 = signature, !sigB64.isEmpty, let sigDer = Data(base64Encoded: sigB64) else {
-                reject("SIGNATURE_ERROR", "Release is not signed; refusing update", nil)
-                return
-            }
-            guard !label.contains("\n"), !channel.contains("\n") else {
-                reject("SIGNATURE_ERROR", "Invalid label or channel", nil)
-                return
-            }
             do {
-                let data = try Data(contentsOf: URL(fileURLWithPath: zipPath))
-                let hex = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-                let message = Data("rn-ota-v1\n\(label)\nios\n\(channel)\n\(hex)".utf8)
-
-                let publicKey = try P256.Signing.PublicKey(derRepresentation: keyDer)
-                let ecdsa = try P256.Signing.ECDSASignature(derRepresentation: sigDer)
-                guard publicKey.isValidSignature(ecdsa, for: message) else {
-                    reject("SIGNATURE_ERROR", "Release signature is invalid", nil)
-                    return
-                }
+                let hex = try OtaSecurity.verifyRelease(
+                    zipPath: zipPath,
+                    label: label,
+                    channel: channel,
+                    sequence: try OtaSecurity.sequence(from: sequence),
+                    appVersionRange: appVersionRange,
+                    signatureB64: signature,
+                    publicKeyB64: Bundle.main.object(forInfoDictionaryKey: "OtaPublicKey") as? String ?? "",
+                    minSequence: self.manager.minSequence)
                 resolve(hex)
             } catch {
                 reject("SIGNATURE_ERROR", error.localizedDescription, error)
@@ -204,23 +188,28 @@ class OtaUpdateModule: NSObject, RCTBridgeModule {
         }
     }
 
+    /// Raises the anti-downgrade floor once a verified release is staged.
+    @objc func commitSequence(_ sequence: Double,
+                              resolver resolve: RCTPromiseResolveBlock,
+                              rejecter reject: RCTPromiseRejectBlock) {
+        do {
+            manager.commitSequence(try OtaSecurity.sequence(from: sequence))
+            resolve(nil)
+        } catch {
+            reject("SEQUENCE_ERROR", error.localizedDescription, error)
+        }
+    }
+
+    /// Extracts the ZIP in-process (iOS apps cannot spawn /usr/bin/unzip),
+    /// refusing any entry that would land outside destDir.
     @objc func unzipFile(_ zipPath: String,
                           destDir: String,
-                          resolver resolve: RCTPromiseResolveBlock,
-                          rejecter reject: RCTPromiseRejectBlock) {
+                          resolver resolve: @escaping RCTPromiseResolveBlock,
+                          rejecter reject: @escaping RCTPromiseRejectBlock) {
         DispatchQueue.global(qos: .utility).async {
-            // Use the system unzip process — no third-party dependency needed
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
-            process.arguments = ["-o", zipPath, "-d", destDir]
             do {
-                try process.run()
-                process.waitUntilExit()
-                if process.terminationStatus == 0 {
-                    resolve(nil)
-                } else {
-                    reject("UNZIP_ERROR", "unzip exited with code \(process.terminationStatus)", nil)
-                }
+                try OtaZipExtractor.extract(zipPath: zipPath, destDir: destDir)
+                resolve(nil)
             } catch {
                 reject("UNZIP_ERROR", error.localizedDescription, error)
             }

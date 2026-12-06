@@ -14,6 +14,7 @@
  *   signature    — base64 ECDSA P-256 signature from `ota publish` (required).
  *                  Devices verify it against the public key compiled into the
  *                  app; the server only stores and relays it.
+ *   sequence     — signed anti-downgrade sequence number (positive integer).
  *
  * GET /v1/releases
  * Lists all releases (most recent first), with optional ?channel= filter.
@@ -94,7 +95,7 @@ export function releasesRouter(storage: StorageBackend): Router {
       const file = (req as any).file;
       if (!file) return res.status(400).json({ error: 'bundle file is required' });
 
-      const { label, appVersion, channel = 'production', platform, mandatory = 'false', hash, signature } = req.body;
+      const { label, appVersion, channel = 'production', platform, mandatory = 'false', hash, signature, sequence } = req.body;
 
       if (!label || !appVersion || !platform) {
         return res.status(400).json({ error: 'label, appVersion, platform are required' });
@@ -102,6 +103,16 @@ export function releasesRouter(storage: StorageBackend): Router {
 
       if (typeof signature !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(signature) || signature.length > 200) {
         return res.status(400).json({ error: 'signature is required (publish with an up-to-date ota-cli)' });
+      }
+
+      // Label becomes part of a storage path; channel is part of the signed message.
+      const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+      if (typeof label !== 'string' || !NAME_RE.test(label) || typeof channel !== 'string' || !NAME_RE.test(channel)) {
+        return res.status(400).json({ error: 'label and channel may only contain letters, digits, ".", "_", "-" (max 64)' });
+      }
+
+      if (typeof sequence !== 'string' || !/^[1-9]\d{0,15}$/.test(sequence) || !Number.isSafeInteger(Number(sequence))) {
+        return res.status(400).json({ error: 'sequence is required (publish with an up-to-date ota-cli)' });
       }
 
       const validPlatforms = ['android', 'ios', 'both'];
@@ -139,6 +150,7 @@ export function releasesRouter(storage: StorageBackend): Router {
         size: file.size,
         mandatory: mandatory === 'true' ? 1 : 0,
         signature,
+        sequence: Number(sequence),
       });
 
       return res.status(201).json({

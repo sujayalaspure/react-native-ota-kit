@@ -11,6 +11,9 @@
  *   --platform   android | ios | both (default: both)
  *   --config     path to ota.config.json (default: ./ota.config.json)
  *   --mandatory  mark this release as mandatory
+ *   --sequence   anti-downgrade sequence number (default: current time in ms).
+ *                Devices only accept a release whose sequence is higher than
+ *                the one they run, so it must increase with every publish.
  *
  * Credentials come from the environment, never from ota.config.json:
  *   OTA_SECRET            — publish secret (x-ota-secret header)
@@ -25,7 +28,7 @@ import FormData from 'form-data';
 import fetch from 'node-fetch';
 import chalk from 'chalk';
 import ora from 'ora';
-import { loadSigningKey, signRelease } from '../signing';
+import { APP_VERSION_RANGE_RE, LABEL_RE, loadSigningKey, signRelease } from '../signing';
 
 interface OtaConfig {
   serverUrl: string;
@@ -49,8 +52,18 @@ export const publishCommand = new Command('publish')
   .option('-o, --out <dir>', 'Build output directory (must match ota bundle --out, relative to RN root)', 'ota-output')
   .option('--root <dir>', 'Path to React Native project root', path.resolve(__dirname, '..', '..', '..', '..'))
   .option('--mandatory', 'Mark this release as mandatory', false)
+  .option('--sequence <n>', 'Anti-downgrade sequence number; must increase with every publish (default: now in ms)')
   .action(async (opts) => {
     const { label, platform, config: configPath, out: outDirRel, root: rnRoot, mandatory } = opts;
+    if (!LABEL_RE.test(label)) {
+      console.error(chalk.red(`❌ Invalid label "${label}". Allowed: letters, digits, ".", "_", "-" (max 64).`));
+      process.exit(1);
+    }
+    const sequence = opts.sequence === undefined ? Date.now() : Number(opts.sequence);
+    if (!Number.isSafeInteger(sequence) || sequence <= 0) {
+      console.error(chalk.red('❌ --sequence must be a positive integer.'));
+      process.exit(1);
+    }
     const platforms: Array<'android' | 'ios'> =
       platform === 'both' ? ['android', 'ios'] : [platform as 'android' | 'ios'];
     const outDir = path.resolve(rnRoot, outDirRel);
@@ -63,6 +76,15 @@ export const publishCommand = new Command('publish')
       process.exit(1);
     }
     const cfg: OtaConfig = JSON.parse(fs.readFileSync(absConfig, 'utf8'));
+    if (!LABEL_RE.test(cfg.channel ?? '')) {
+      console.error(chalk.red(`❌ Invalid channel "${cfg.channel}" in ${absConfig}.`));
+      process.exit(1);
+    }
+    if (!APP_VERSION_RANGE_RE.test(cfg.appVersion ?? '')) {
+      console.error(chalk.red(`❌ Unsupported appVersion range "${cfg.appVersion}" in ${absConfig}.`));
+      console.error(chalk.gray('   Use "*" or space-separated comparators, e.g. ">=1.0.0" or ">=1.2.0 <2.0.0".'));
+      process.exit(1);
+    }
 
     // ── Credentials ──────────────────────────────────────────────────────────
     const secret = process.env.OTA_SECRET;
@@ -84,10 +106,11 @@ export const publishCommand = new Command('publish')
     console.log(chalk.bold(`\n🚀 OTA Publish — ${chalk.cyan(label)}`));
     console.log(`   Server  : ${cfg.serverUrl}`);
     console.log(`   Channel : ${cfg.channel}`);
-    console.log(`   Platforms: ${platforms.join(', ')}\n`);
+    console.log(`   Platforms: ${platforms.join(', ')}`);
+    console.log(`   Sequence: ${sequence}\n`);
 
     for (const plt of platforms) {
-      await uploadPlatform({ cfg, secret, signingKey, label, platform: plt, outDir, mandatory });
+      await uploadPlatform({ cfg, secret, signingKey, label, platform: plt, outDir, mandatory, sequence });
     }
 
     console.log(chalk.green('\n✅ Publish complete.\n'));
@@ -103,8 +126,9 @@ async function uploadPlatform(opts: {
   platform: 'android' | 'ios';
   outDir: string;
   mandatory: boolean;
+  sequence: number;
 }) {
-  const { cfg, secret, signingKey, label, platform, outDir, mandatory } = opts;
+  const { cfg, secret, signingKey, label, platform, outDir, mandatory, sequence } = opts;
   const absOut = path.resolve(outDir);
   const manifestPath = path.join(absOut, `${label}-${platform}.manifest.json`);
 
@@ -122,7 +146,14 @@ async function uploadPlatform(opts: {
     console.error(chalk.red(`❌ ${manifest.zipPath} does not match its manifest hash. Re-run \`ota bundle\`.`));
     process.exit(1);
   }
-  const signature = signRelease(signingKey, { label, platform, channel: cfg.channel, hash: zipHash });
+  const signature = signRelease(signingKey, {
+    label,
+    platform,
+    channel: cfg.channel,
+    sequence,
+    appVersionRange: cfg.appVersion,
+    hash: zipHash,
+  });
 
   const spinner = ora(`[${platform}] Uploading ${(manifest.size / 1024).toFixed(1)} KB…`).start();
 
@@ -137,6 +168,7 @@ async function uploadPlatform(opts: {
   form.append('platform', platform);
   form.append('mandatory', String(mandatory));
   form.append('hash', zipHash);
+  form.append('sequence', String(sequence));
   form.append('signature', signature);
 
   try {

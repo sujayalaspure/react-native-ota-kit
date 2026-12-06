@@ -195,12 +195,24 @@ class OtaUpdateModule(private val reactContext: ReactApplicationContext) :
      * The SHA-256 is computed here from the file on disk, and the platform is
      * this build's own, so neither can be swapped by the server response.
      * Signed message (must match tools/ota-cli/src/signing.ts):
-     *   rn-ota-v1\n<label>\n<platform>\n<channel>\n<sha256 hex>
+     *   rn-ota-v2\n<label>\nandroid\n<channel>\n<sequence>\n<appVersionRange>\n<sha256 hex>
+     *
+     * Also refuses any release whose sequence is not greater than the highest
+     * sequence this install has staged, so an older signed bundle cannot be
+     * replayed (downgrade protection).
      *
      * Resolves with the hex hash on success; rejects otherwise (fail closed).
      */
     @ReactMethod
-    fun verifyRelease(zipPath: String, label: String, channel: String, signatureB64: String?, promise: Promise) {
+    fun verifyRelease(
+        zipPath: String,
+        label: String,
+        channel: String,
+        sequence: Double,
+        appVersionRange: String,
+        signatureB64: String?,
+        promise: Promise,
+    ) {
         Thread {
             try {
                 val keyB64 = reactContext.getString(com.rnappota.R.string.ota_public_key).trim()
@@ -210,8 +222,16 @@ class OtaUpdateModule(private val reactContext: ReactApplicationContext) :
                 if (signatureB64.isNullOrEmpty()) {
                     throw SecurityException("Release is not signed; refusing update")
                 }
-                if (label.contains('\n') || channel.contains('\n')) {
+                if (!OtaBundleManager.LABEL_REGEX.matches(label) || !OtaBundleManager.LABEL_REGEX.matches(channel)) {
                     throw SecurityException("Invalid label or channel")
+                }
+                if (!RANGE_REGEX.matches(appVersionRange)) {
+                    throw SecurityException("Invalid appVersion range")
+                }
+                val seq = toSequence(sequence)
+                val floor = OtaBundleManager.getMinSequence()
+                if (seq <= floor) {
+                    throw SecurityException("Release sequence $seq is not newer than installed $floor; refusing downgrade")
                 }
 
                 val digest = MessageDigest.getInstance("SHA-256")
@@ -224,7 +244,8 @@ class OtaUpdateModule(private val reactContext: ReactApplicationContext) :
                     }
                 }
                 val hex = digest.digest().joinToString("") { "%02x".format(it) }
-                val message = "rn-ota-v1\n$label\nandroid\n$channel\n$hex".toByteArray(Charsets.UTF_8)
+                val message = "rn-ota-v2\n$label\nandroid\n$channel\n$seq\n$appVersionRange\n$hex"
+                    .toByteArray(Charsets.UTF_8)
 
                 val publicKey = KeyFactory.getInstance("EC")
                     .generatePublic(X509EncodedKeySpec(Base64.decode(keyB64, Base64.DEFAULT)))
@@ -241,6 +262,30 @@ class OtaUpdateModule(private val reactContext: ReactApplicationContext) :
                 promise.reject("SIGNATURE_ERROR", e.message, e)
             }
         }.start()
+    }
+
+    /** Raises the anti-downgrade floor once a verified release is staged. */
+    @ReactMethod
+    fun commitSequence(sequence: Double, promise: Promise) {
+        try {
+            OtaBundleManager.commitSequence(toSequence(sequence))
+            promise.resolve(null)
+        } catch (e: Exception) {
+            promise.reject("SEQUENCE_ERROR", e.message, e)
+        }
+    }
+
+    /** JS numbers arrive as Double; accept only exact positive safe integers. */
+    private fun toSequence(value: Double): Long {
+        if (value.isNaN() || value < 1.0 || value > MAX_SAFE_INTEGER || value != Math.floor(value)) {
+            throw SecurityException("Invalid release sequence")
+        }
+        return value.toLong()
+    }
+
+    private companion object {
+        const val MAX_SAFE_INTEGER = 9007199254740991.0
+        val RANGE_REGEX = Regex("^[*<>=0-9. ]{1,100}$")
     }
 
     /**

@@ -316,6 +316,8 @@ BASE_URL=http://192.168.1.3:3000
 | iOS simulator | `http://localhost:3000` |
 
 > When you change `serverUrl` in App.tsx you need to rebuild the native APK (`./gradlew assembleRelease`), because this value is baked into the JS bundle at build time.
+>
+> Plain `http://` URLs only work in **debug** builds. Release builds disable cleartext traffic, so point them at an `https://` server.
 
 ---
 
@@ -337,7 +339,31 @@ Install on a connected device:
 adb install android/app/build/outputs/apk/release/app-release.apk
 ```
 
-> The release build uses the debug keystore by default — fine for development and sideloading. For Play Store distribution, generate a proper keystore per the [React Native signing guide](https://reactnative.dev/docs/signed-apk-android).
+> **Release signing.** The committed `debug.keystore` is public, so anyone could sign an APK that installs over yours. Release builds therefore use your own key, configured in `~/.gradle/gradle.properties` (never in the repo):
+>
+> ```properties
+> OTA_RELEASE_STORE_FILE=/absolute/path/release.keystore
+> OTA_RELEASE_STORE_PASSWORD=...
+> OTA_RELEASE_KEY_ALIAS=...
+> OTA_RELEASE_KEY_PASSWORD=...
+> ```
+>
+> Without it, `assembleRelease` produces an unsigned `app-release-unsigned.apk`. For local testing only, `./gradlew assembleRelease -PallowDebugSigning=true` signs it with the debug key. See the [React Native signing guide](https://reactnative.dev/docs/signed-apk-android) to create a keystore.
+
+---
+
+## OTA release signing and downgrade protection
+
+Every bundle is signed on the publisher's machine with an ECDSA P-256 key (`ota keygen`, stored at `~/.ota/signing-key.pem`). The public key is compiled into the app (`ota_public_key` in `strings.xml`, `OtaPublicKey` in `Info.plist`), and the device refuses anything that doesn't verify. The server only relays the signature.
+
+The signed message (format `rn-ota-v2`) covers the label, platform, channel, the ZIP's SHA-256, and:
+
+- **`sequence`**: a number that must increase with every publish (`ota publish` uses the current time in ms; override with `--sequence`). Each device remembers the highest sequence it has installed and refuses anything not higher, so even a compromised server can't push an older signed bundle back onto devices.
+- **`appVersion` range** from `ota.config.json`: the device refuses a bundle whose signed range excludes its native version. Supported syntax: `*`, or space-separated comparators such as `>=1.0.0` or `>=1.2.0 <2.0.0`.
+
+To roll back a bad release, publish the previous code again under a new label: it gets a new, higher sequence.
+
+The SDK sends `OtaConfig.headers` (e.g. auth) only to `serverUrl`'s own origin, never to a download URL on another host. If your server redirects downloads to another host, have it return the final URL directly instead.
 
 ---
 

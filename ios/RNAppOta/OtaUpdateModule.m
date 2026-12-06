@@ -73,7 +73,13 @@ RCT_EXTERN_METHOD(sha256File:(NSString *)path
 RCT_EXTERN_METHOD(verifyRelease:(NSString *)zipPath
                   label:(NSString *)label
                   channel:(NSString *)channel
+                  sequence:(double)sequence
+                  appVersionRange:(NSString *)appVersionRange
                   signature:(NSString *)signature
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(commitSequence:(double)sequence
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 

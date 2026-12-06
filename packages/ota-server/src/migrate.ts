@@ -41,6 +41,9 @@ async function migrate() {
     -- Release signature (base64 ECDSA P-256), verified on-device.
     ALTER TABLE releases ADD COLUMN IF NOT EXISTS signature TEXT;
 
+    -- Signed anti-downgrade sequence (rn-ota-v2); devices refuse non-increasing values.
+    ALTER TABLE releases ADD COLUMN IF NOT EXISTS sequence BIGINT;
+
     CREATE INDEX IF NOT EXISTS idx_releases_channel_platform
       ON releases (channel, platform, active, created_at DESC);
 

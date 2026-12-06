@@ -36,11 +36,26 @@ interface NativeOtaInterface {
   resetCrashCount(): Promise<void>;
 
   /**
-   * Verifies the release ZIP's signature against the public key compiled into
-   * the native app. Resolves with the file's SHA-256 hex; rejects if the
-   * signature is missing or invalid, or no key is configured.
+   * Verifies the release ZIP's signature (rn-ota-v2) against the public key
+   * compiled into the native app, and that `sequence` is greater than the
+   * highest sequence this device has installed. Resolves with the file's
+   * SHA-256 hex; rejects if the signature is missing or invalid, no key is
+   * configured, or the release would be a downgrade/replay.
    */
-  verifyRelease(zipPath: string, label: string, channel: string, signature: string | null): Promise<string>;
+  verifyRelease(
+    zipPath: string,
+    label: string,
+    channel: string,
+    sequence: number,
+    appVersionRange: string,
+    signature: string | null,
+  ): Promise<string>;
+
+  /**
+   * Raises the device's installed-sequence floor to `sequence` (never lowers
+   * it). Called once a verified release has been staged.
+   */
+  commitSequence(sequence: number): Promise<void>;
 
   /** Restarts the React Native runtime to pick up a new bundle */
   restartApp(): Promise<void>;
@@ -70,6 +85,7 @@ function getNativeModule(): NativeOtaInterface {
       resetCrashCount: noop,
       // Fail closed: never "verify" a release without the native module.
       verifyRelease: () => Promise.reject(new Error('[OtaSDK] native module missing; cannot verify release')),
+      commitSequence: noop,
       restartApp: noop,
     };
   }

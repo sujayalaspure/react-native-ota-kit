@@ -21,6 +21,7 @@ import archiver from 'archiver';
 import { createHash } from 'crypto';
 import chalk from 'chalk';
 import ora from 'ora';
+import { LABEL_RE } from '../signing';
 
 // The CLI lives at tools/ota-cli — the RN project root is two levels up
 const DEFAULT_RN_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
@@ -35,6 +36,10 @@ export const bundleCommand = new Command('bundle')
   .option('--dev', 'Include React dev warnings (not recommended for releases)', false)
   .action(async (opts) => {
     const { label, platform, entry, out: outDirRel, dev, root: rnRoot } = opts;
+    if (!LABEL_RE.test(label)) {
+      console.error(chalk.red(`❌ Invalid label "${label}". Allowed: letters, digits, ".", "_", "-" (max 64).`));
+      process.exit(1);
+    }
     const platforms: Array<'android' | 'ios'> =
       platform === 'both' ? ['android', 'ios'] : [platform as 'android' | 'ios'];
 
