@@ -1,7 +1,0 @@
-<resources>
-    <string name="app_name">RNAppOta</string>
-    <!-- Release signing public key (base64 SPKI DER, ECDSA P-256).
-         Generate with `node tools/ota-cli/bin/ota.js keygen`. While empty, the
-         app refuses every OTA update (fail closed). -->
-    <string name="ota_public_key" translatable="false"></string>
-</resources>

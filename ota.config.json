@@ -1,5 +1,0 @@
-{
-  "serverUrl": "https://react-native-ota-kit.onrender.com",
-  "channel": "production",
-  "appVersion": ">=1.0.0"
-}

@@ -1,0 +1,363 @@
+openapi: 3.0.3
+info:
+  title: react-native-ota-kit Backend API Contract
+  version: 1.0.0
+  description: >
+    Fixed REST API contract required by the react-native-ota-kit mobile SDK
+    and CLI. Backends store and relay release metadata, signatures, and
+    anti-downgrade sequences without holding the private signing key.
+
+paths:
+  /v1/check-update:
+    get:
+      summary: Check for an available OTA update
+      parameters:
+        - name: appVersion
+          in: query
+          required: true
+          schema:
+            type: string
+          example: "1.0.0"
+        - name: platform
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [android, ios]
+        - name: currentLabel
+          in: query
+          required: false
+          schema:
+            type: string
+            default: ""
+        - name: channel
+          in: query
+          required: false
+          schema:
+            type: string
+            default: production
+      responses:
+        "200":
+          description: Update check result
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/CheckUpdateNone"
+                  - $ref: "#/components/schemas/CheckUpdateAvailable"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /v1/download/{fileName}:
+    get:
+      summary: Download or redirect to a release ZIP archive
+      parameters:
+        - name: fileName
+          in: path
+          required: true
+          schema:
+            type: string
+          example: v1.0.1-android.zip
+      responses:
+        "200":
+          description: ZIP file stream
+          content:
+            application/zip:
+              schema:
+                type: string
+                format: binary
+        "302":
+          description: Redirect to CDN or object storage download URL
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/report:
+    post:
+      summary: Report OTA install, failure, or rollback outcome
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InstallReportRequest"
+      responses:
+        "200":
+          description: Report recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /v1/releases:
+    get:
+      summary: List published releases
+      security:
+        - OtaSecretAuth: []
+      parameters:
+        - name: channel
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Release list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [releases]
+                properties:
+                  releases:
+                    type: array
+                    items:
+                      type: object
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      summary: Publish a signed OTA release bundle
+      security:
+        - OtaSecretAuth: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - bundle
+                - label
+                - appVersion
+                - platform
+                - signature
+                - sequence
+              properties:
+                bundle:
+                  type: string
+                  format: binary
+                label:
+                  type: string
+                  pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                appVersion:
+                  type: string
+                  example: ">=1.0.0"
+                channel:
+                  type: string
+                  default: production
+                  pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                platform:
+                  type: string
+                  enum: [android, ios, both]
+                mandatory:
+                  type: string
+                  enum: ["true", "false"]
+                  default: "false"
+                hash:
+                  type: string
+                  description: Lowercase SHA-256 hex digest of bundle
+                sequence:
+                  type: string
+                  pattern: "^[1-9]\\d{0,15}$"
+                signature:
+                  type: string
+                  description: Base64 DER ECDSA P-256 signature (rn-ota-v2)
+      responses:
+        "201":
+          description: Release created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [release]
+                properties:
+                  release:
+                    $ref: "#/components/schemas/PublishedReleaseSummary"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Duplicate release label
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /v1/releases/{id}:
+    delete:
+      summary: Deactivate an existing release
+      security:
+        - OtaSecretAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Release deactivated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, message]
+                properties:
+                  ok:
+                    type: boolean
+                  message:
+                    type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+components:
+  securitySchemes:
+    OtaSecretAuth:
+      type: apiKey
+      in: header
+      name: x-ota-secret
+
+  responses:
+    BadRequest:
+      description: Invalid request payload or parameters
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unauthorized:
+      description: Missing or invalid x-ota-secret header
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+
+    CheckUpdateNone:
+      type: object
+      required: [hasUpdate]
+      properties:
+        hasUpdate:
+          type: boolean
+          enum: [false]
+
+    CheckUpdateAvailable:
+      type: object
+      required: [hasUpdate, release]
+      properties:
+        hasUpdate:
+          type: boolean
+          enum: [true]
+        release:
+          $ref: "#/components/schemas/OtaRelease"
+
+    OtaRelease:
+      type: object
+      required:
+        - id
+        - label
+        - downloadUrl
+        - hash
+        - signature
+        - sequence
+        - size
+        - mandatory
+        - minAppVersion
+        - platform
+        - channel
+        - createdAt
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        downloadUrl:
+          type: string
+          format: uri
+        hash:
+          type: string
+          description: Lowercase SHA-256 hex digest of the release ZIP
+        signature:
+          type: string
+          nullable: true
+        sequence:
+          type: integer
+          format: int64
+          nullable: true
+        size:
+          type: integer
+        mandatory:
+          type: boolean
+        minAppVersion:
+          type: string
+        platform:
+          type: string
+          enum: [android, ios]
+        channel:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    PublishedReleaseSummary:
+      type: object
+      required: [id, label, appVersion, channel, platform, hash, size, mandatory]
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        appVersion:
+          type: string
+        channel:
+          type: string
+        platform:
+          type: string
+          enum: [android, ios, both]
+        hash:
+          type: string
+        size:
+          type: integer
+        mandatory:
+          type: boolean
+
+    InstallReportRequest:
+      type: object
+      required: [releaseId, status, platform]
+      properties:
+        releaseId:
+          type: string
+        status:
+          type: string
+          enum: [installed, rollback, failed]
+        platform:
+          type: string
+          enum: [android, ios]
+        appVersion:
+          type: string
+        deviceId:
+          type: string
+          nullable: true
