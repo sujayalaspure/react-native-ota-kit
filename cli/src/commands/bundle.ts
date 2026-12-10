@@ -22,23 +22,237 @@ import { createHash } from 'crypto';
 import chalk from 'chalk';
 import ora from 'ora';
 import { LABEL_RE } from '../signing';
+import {
+  askBoolean,
+  askText,
+  createPrompter,
+  PromptCancelledError,
+  PromptIO,
+} from '../prompts';
+
+export type PlatformOption = 'android' | 'ios' | 'both';
+
+export interface RawBundleOptions {
+  label?: string;
+  platform: string;
+  entry: string;
+  out: string;
+  root: string;
+  dev: boolean;
+}
+
+export interface ResolvedBundleOptions {
+  label: string;
+  platform: PlatformOption;
+  entry: string;
+  out: string;
+  root: string;
+  dev: boolean;
+}
+
+const VALID_PLATFORMS: readonly PlatformOption[] = ['android', 'ios', 'both'];
+
+function validateLabel(value: string): string | null {
+  if (!LABEL_RE.test(value)) {
+    return `Invalid label "${value}". Allowed: letters, digits, ".", "_", "-" (max 64).`;
+  }
+  return null;
+}
+
+function validatePlatform(value: string): string | null {
+  if (!VALID_PLATFORMS.includes(value as PlatformOption)) {
+    return `Invalid platform "${value}". Choose "android", "ios", or "both".`;
+  }
+  return null;
+}
+
+function validateNonEmpty(fieldName: string) {
+  return (value: string): string | null => {
+    if (!value.trim()) {
+      return `${fieldName} cannot be empty.`;
+    }
+    return null;
+  };
+}
+
+export async function resolveBundleOptions(
+  rawOpts: RawBundleOptions,
+  getSource: (key: string) => string | undefined,
+  io: PromptIO = {},
+): Promise<ResolvedBundleOptions> {
+  const input = io.input ?? process.stdin;
+  const output = io.output ?? process.stdout;
+  const isInteractive =
+    io.isInteractive ?? Boolean((input as NodeJS.ReadStream).isTTY && (output as NodeJS.WriteStream).isTTY);
+
+  const isCli = (key: keyof RawBundleOptions) => getSource(key) === 'cli';
+
+  const rawLabel = rawOpts.label?.trim();
+  const labelError = rawLabel !== undefined ? validateLabel(rawLabel) : null;
+  const labelValid = Boolean(isCli('label') && rawLabel && labelError === null);
+
+  const normPlatform = rawOpts.platform.trim().toLowerCase();
+  const platformError = validatePlatform(normPlatform);
+  const platformValid = isCli('platform') && platformError === null;
+
+  const trimmedEntry = rawOpts.entry.trim();
+  const entryValid = isCli('entry') && trimmedEntry.length > 0;
+
+  const trimmedOut = rawOpts.out.trim();
+  const outValid = isCli('out') && trimmedOut.length > 0;
+
+  const trimmedRoot = rawOpts.root.trim();
+  const rootValid = isCli('root') && trimmedRoot.length > 0;
+
+  const devProvided = isCli('dev');
+
+  if (!isInteractive) {
+    if (!rawLabel) {
+      throw new Error("Missing required option '-l, --label <label>'.");
+    }
+    if (labelError) {
+      throw new Error(labelError);
+    }
+    if (platformError) {
+      throw new Error(platformError);
+    }
+    if (!trimmedEntry) {
+      throw new Error('JS entry file cannot be empty.');
+    }
+    if (!trimmedOut) {
+      throw new Error('Output directory cannot be empty.');
+    }
+    if (!trimmedRoot) {
+      throw new Error('React Native project root cannot be empty.');
+    }
+    return {
+      label: rawLabel,
+      platform: normPlatform as PlatformOption,
+      entry: trimmedEntry,
+      out: trimmedOut,
+      root: trimmedRoot,
+      dev: Boolean(rawOpts.dev),
+    };
+  }
+
+  if (labelValid && platformValid && entryValid && outValid && rootValid && devProvided) {
+    return {
+      label: rawLabel!,
+      platform: normPlatform as PlatformOption,
+      entry: trimmedEntry,
+      out: trimmedOut,
+      root: trimmedRoot,
+      dev: Boolean(rawOpts.dev),
+    };
+  }
+
+  const onError = (msg: string) => console.error(chalk.red(`❌ ${msg}`));
+  const prompter = createPrompter(input, output);
+
+  try {
+    console.log(chalk.bold('\n📦 OTA Bundle Setup') + chalk.gray(' (press Enter to accept defaults)\n'));
+
+    let label = rawLabel ?? '';
+    if (!labelValid) {
+      if (isCli('label') && labelError) {
+        onError(labelError);
+      }
+      label = await askText(prompter, 'Release label (e.g. v1.2.3-hotfix1)', {
+        validate: validateLabel,
+        onError,
+      });
+    }
+
+    let platform = normPlatform;
+    if (!platformValid) {
+      if (isCli('platform') && platformError) {
+        onError(platformError);
+      }
+      platform = await askText(prompter, 'Platform (android | ios | both)', {
+        defaultValue: 'both',
+        transform: (v) => v.trim().toLowerCase(),
+        validate: validatePlatform,
+        onError,
+      });
+    }
+
+    let entry = trimmedEntry;
+    if (!entryValid) {
+      if (isCli('entry')) {
+        onError('JS entry file cannot be empty.');
+      }
+      entry = await askText(prompter, 'JS entry file', {
+        defaultValue: 'index.js',
+        validate: validateNonEmpty('JS entry file'),
+        onError,
+      });
+    }
+
+    let out = trimmedOut;
+    if (!outValid) {
+      if (isCli('out')) {
+        onError('Output directory cannot be empty.');
+      }
+      out = await askText(prompter, 'Output directory (relative to RN root)', {
+        defaultValue: 'ota-output',
+        validate: validateNonEmpty('Output directory'),
+        onError,
+      });
+    }
+
+    let root = trimmedRoot;
+    if (!rootValid) {
+      if (isCli('root')) {
+        onError('React Native project root cannot be empty.');
+      }
+      root = await askText(prompter, 'React Native project root', {
+        defaultValue: process.cwd(),
+        validate: validateNonEmpty('React Native project root'),
+        onError,
+      });
+    }
+
+    const dev = devProvided
+      ? Boolean(rawOpts.dev)
+      : await askBoolean(prompter, 'Include React dev warnings?', false, onError);
+
+    return {
+      label,
+      platform: platform as PlatformOption,
+      entry,
+      out,
+      root,
+      dev,
+    };
+  } finally {
+    prompter.close();
+  }
+}
 
 export const bundleCommand = new Command('bundle')
   .description('Build and zip a React Native OTA bundle')
-  .requiredOption('-l, --label <label>', 'Release label, e.g. v1.2.3-hotfix1')
+  .option('-l, --label <label>', 'Release label, e.g. v1.2.3-hotfix1')
   .option('-p, --platform <platform>', 'android | ios | both', 'both')
   .option('-e, --entry <file>', 'JS entry file', 'index.js')
   .option('-o, --out <dir>', 'Output directory (relative to RN root)', 'ota-output')
   .option('-r, --root <dir>', 'Path to React Native project root', process.cwd())
   .option('--dev', 'Include React dev warnings (not recommended for releases)', false)
-  .action(async (opts) => {
-    const { label, platform, entry, out: outDirRel, dev, root: rnRoot } = opts;
-    if (!LABEL_RE.test(label)) {
-      console.error(chalk.red(`❌ Invalid label "${label}". Allowed: letters, digits, ".", "_", "-" (max 64).`));
+  .action(async (rawOpts: RawBundleOptions, cmd: Command) => {
+    let resolved: ResolvedBundleOptions;
+    try {
+      resolved = await resolveBundleOptions(rawOpts, (key) => cmd.getOptionValueSource(key));
+    } catch (err: any) {
+      if (err instanceof PromptCancelledError) {
+        console.log(chalk.gray('\nCancelled.'));
+        process.exit(130);
+      }
+      console.error(chalk.red(`❌ ${err.message}`));
       process.exit(1);
     }
+
+    const { label, platform, entry, out: outDirRel, dev, root: rnRoot } = resolved;
     const platforms: Array<'android' | 'ios'> =
-      platform === 'both' ? ['android', 'ios'] : [platform as 'android' | 'ios'];
+      platform === 'both' ? ['android', 'ios'] : [platform];
 
     const absoluteRnRoot = path.resolve(rnRoot);
     const absoluteOut = path.resolve(absoluteRnRoot, outDirRel);

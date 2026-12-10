@@ -24,10 +24,12 @@ Build React Native JS bundle(s) + assets and package them into platform ZIPs + `
 
 ```bash
 npx ota bundle --label v1.0.1 --platform both
+# Or run interactively without options (or with partial options) to be prompted for missing fields:
+npx ota bundle
 ```
 
 Options:
-- `-l, --label <label>` (required): Release label (`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+- `-l, --label <label>` (required in non-interactive mode; prompted otherwise): Release label (`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 - `-p, --platform <platform>`: `android | ios | both` (default: `both`)
 - `-e, --entry <file>`: JS entry file (default: `index.js`)
 - `-o, --out <dir>`: Output directory relative to `--root` (default: `ota-output`)
