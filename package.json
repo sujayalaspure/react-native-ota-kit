@@ -18,11 +18,7 @@
     "cli/bin",
     "cli/dist",
     "ReactNativeOtaKit.podspec",
-    "react-native.config.js",
-    "!android/build",
-    "!**/__tests__",
-    "!**/__fixtures__",
-    "!**/__mocks__"
+    "react-native.config.js"
   ],
   "license": "MIT",
   "scripts": {
