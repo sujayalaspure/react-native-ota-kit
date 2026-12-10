@@ -212,6 +212,7 @@ OTA  D  Active OTA bundle: .../ota/v1.0.1/index.android.bundle
 ## Further Documentation
 
 - [Architecture & Deep Technical Internals](./ARCHITECTURE.md)
+- [Security, Signing & Verification](./SECURITY.md)
 - [Host App Integration Guide](./SETUP.md)
 - [CLI Reference](./CLI.md)
 - [Frozen Backend API Contract](./API_CONTRACT.md) & [OpenAPI 3.0 Spec](./openapi.yaml)

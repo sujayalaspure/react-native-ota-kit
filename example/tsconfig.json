@@ -1,6 +1,7 @@
 {
   "extends": "@react-native/typescript-config",
   "compilerOptions": {
+    "jsx": "react-native",
     "types": ["jest"],
     "paths": {
       "react-native-ota-kit": ["../src/index.ts"]

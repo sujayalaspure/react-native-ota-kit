@@ -1,6 +1,7 @@
 {
   "extends": "@react-native/typescript-config",
   "compilerOptions": {
+    "jsx": "react-native",
     "types": ["jest", "node"]
   },
   "include": ["src", "cli/src", "__tests__"],

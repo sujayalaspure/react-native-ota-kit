@@ -337,3 +337,11 @@ Separating code signing from bundle hosting means a compromised OTA server, S3 b
 
 ### Why origin-scoped `OtaConfig.headers`?
 `OtaClient` sends configured auth headers to `serverUrl` (`/v1/check-update`, `/v1/report`), and forwards them to `downloadUrl` **only when scheme and host match `serverUrl`**. If `downloadUrl` points to a third-party CDN or presigned S3/GCS URL, custom auth headers are automatically withheld so credentials never leak to third-party origins.
+
+---
+
+## Further Reading
+
+- [Security, Signing & Verification](./SECURITY.md)
+- [Host App Integration Guide](./SETUP.md)
+- [Frozen Backend API Contract](./API_CONTRACT.md) & [OpenAPI 3.0 Spec](./openapi.yaml)

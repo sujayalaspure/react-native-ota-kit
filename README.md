@@ -75,6 +75,7 @@ Plug-and-play Over-The-Air (OTA) JavaScript bundle & asset updates for React Nat
 
 - [Full Project Guide & Walkthrough](./docs/README.md)
 - [Architecture, Flow Diagrams & Design Decisions](./docs/ARCHITECTURE.md)
+- [Security, Signing & Verification](./docs/SECURITY.md)
 - [Host App Integration Guide](./docs/SETUP.md)
 - [CLI Usage & Release Signing](./docs/CLI.md)
 - [Frozen Backend API Contract](./docs/API_CONTRACT.md) & [OpenAPI 3.0 Spec](./docs/openapi.yaml)

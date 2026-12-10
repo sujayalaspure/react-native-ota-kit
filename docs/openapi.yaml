@@ -8,6 +8,25 @@ info:
     anti-downgrade sequences without holding the private signing key.
 
 paths:
+  /health:
+    get:
+      summary: Server liveness health check
+      responses:
+        "200":
+          description: Server is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, ts]
+                properties:
+                  status:
+                    type: string
+                    example: ok
+                  ts:
+                    type: string
+                    format: date-time
+
   /v1/check-update:
     get:
       summary: Check for an available OTA update
@@ -110,7 +129,7 @@ paths:
             type: string
       responses:
         "200":
-          description: Release list
+          description: Release list ordered newest first
           content:
             application/json:
               schema:
@@ -120,7 +139,7 @@ paths:
                   releases:
                     type: array
                     items:
-                      type: object
+                      $ref: "#/components/schemas/StoredReleaseRecord"
         "401":
           $ref: "#/components/responses/Unauthorized"
     post:
@@ -315,7 +334,7 @@ components:
           type: string
         platform:
           type: string
-          enum: [android, ios]
+          enum: [android, ios, both]
         channel:
           type: string
         createdAt:
@@ -343,6 +362,57 @@ components:
           type: integer
         mandatory:
           type: boolean
+
+    StoredReleaseRecord:
+      type: object
+      required:
+        - id
+        - label
+        - app_version
+        - channel
+        - platform
+        - bundle_path
+        - hash
+        - size
+        - mandatory
+        - signature
+        - sequence
+        - active
+        - rollback_rate
+        - created_at
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        app_version:
+          type: string
+        channel:
+          type: string
+        platform:
+          type: string
+          enum: [android, ios, both]
+        bundle_path:
+          type: string
+        hash:
+          type: string
+        size:
+          type: integer
+        mandatory:
+          type: boolean
+        signature:
+          type: string
+        sequence:
+          type: integer
+          format: int64
+        active:
+          type: boolean
+        rollback_rate:
+          type: number
+          format: float
+        created_at:
+          type: string
+          format: date-time
 
     InstallReportRequest:
       type: object
